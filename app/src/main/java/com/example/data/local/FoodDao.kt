@@ -45,6 +45,12 @@ interface FoodDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMealLog(meal: MealLogEntity): Long
 
+    @Query("SELECT * FROM meal_logs WHERE id = :mealId")
+    suspend fun getMealById(mealId: Long): MealLogEntity?
+
+    @Query("SELECT id FROM meal_logs WHERE syncedToHealthConnect = 1")
+    suspend fun getSyncedMealIds(): List<Long>
+
     @Query("UPDATE meal_logs SET syncedToHealthConnect = 1 WHERE id = :mealId")
     suspend fun markMealSynced(mealId: Long)
 

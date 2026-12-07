@@ -116,7 +116,7 @@ fun HealthPrivacyScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear Local Meal Logs?") },
-            text = { Text("This permanently deletes all logged meals from your device's local database. Your custom food catalog remains intact.") },
+            text = { Text("This permanently deletes all logged meals from your device's local database, along with the copies NutriPulse synced to Health Connect. Your custom food catalog remains intact.") },
             confirmButton = {
                 Button(
                     onClick = {

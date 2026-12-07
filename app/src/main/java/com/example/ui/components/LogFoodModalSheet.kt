@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -68,6 +70,8 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +91,11 @@ import com.example.data.local.MealType
 import com.example.ui.theme.DensityScoreColor
 import com.example.ui.viewmodel.LabelScanUiState
 import java.io.File
+import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class LogSheetMode {
     SEARCH_KNOWN,
@@ -728,7 +736,17 @@ private fun UnknownOrCustomFoodForm(
     var densityScore by remember { mutableFloatStateOf(72f) }
     var sourceMethod by remember { mutableStateOf(FoodSourceMethod.MANUAL) }
     var cameraPermissionMessage by remember { mutableStateOf<String?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    // Saveable so the photo is not lost if the activity is recreated while the camera is open.
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val scope = rememberCoroutineScope()
+
+    // Decode off the main thread: full-size camera photos are slow and memory-heavy to read.
+    val scanImageFromUri: (Uri) -> Unit = { uri ->
+        scope.launch {
+            val bitmap = withContext(Dispatchers.IO) { decodeBitmapFromUri(context, uri) }
+            if (bitmap != null) onScanPackagingBitmap(bitmap, foodName)
+        }
+    }
 
     // Apply AI packaging scan output directly to form fields
     LaunchedEffect(labelScanState) {
@@ -751,22 +769,14 @@ private fun UnknownOrCustomFoodForm(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            decodeBitmapFromUri(context, uri)?.let { bmp ->
-                onScanPackagingBitmap(bmp, foodName)
-            }
-        }
+        if (uri != null) scanImageFromUri(uri)
     }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingCameraUri
-        if (success && uri != null) {
-            decodeBitmapFromUri(context, uri)?.let { bmp ->
-                onScanPackagingBitmap(bmp, foodName)
-            }
-        }
+        if (success && uri != null) scanImageFromUri(uri)
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -1125,12 +1135,66 @@ private fun createTempScanUri(context: Context): Uri {
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 }
 
+/** Longest side to decode scan photos at; the AI service scales down further before upload. */
+private const val MAX_SCAN_DECODE_DIMENSION = 2048
+
+/**
+ * Decodes a label photo at a reduced size (camera photos can be 50 MP+ and would exhaust memory
+ * at full resolution) and turns it upright according to its EXIF orientation.
+ */
 private fun decodeBitmapFromUri(context: Context, uri: Uri): Bitmap? {
+    val resolver = context.contentResolver
     return try {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val longestSide = max(bounds.outWidth, bounds.outHeight)
+        if (longestSide <= 0) return null
+
+        var sampleSize = 1
+        while (longestSide / (sampleSize * 2) >= MAX_SCAN_DECODE_DIMENSION) sampleSize *= 2
+
+        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = resolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, decodeOptions)
+        } ?: return null
+
+        val orientation = try {
+            resolver.openInputStream(uri)?.use {
+                ExifInterface(it).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
         }
+        applyExifOrientation(bitmap, orientation)
     } catch (_: Exception) {
         null
+    } catch (_: OutOfMemoryError) {
+        null
     }
+}
+
+private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> {
+            matrix.setRotate(90f)
+            matrix.postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_TRANSVERSE -> {
+            matrix.setRotate(-90f)
+            matrix.postScale(-1f, 1f)
+        }
+        else -> return bitmap
+    }
+    val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (rotated !== bitmap) bitmap.recycle()
+    return rotated
 }

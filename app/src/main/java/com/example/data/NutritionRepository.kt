@@ -213,7 +213,13 @@ class NutritionRepository(
         return saved
     }
 
-    suspend fun deleteMealLog(mealId: Long) = foodDao.deleteMealLog(mealId)
+    suspend fun deleteMealLog(mealId: Long) {
+        val meal = foodDao.getMealById(mealId) ?: return
+        foodDao.deleteMealLog(mealId)
+        if (meal.syncedToHealthConnect) {
+            healthConnectManager.deleteNutritionMeals(listOf(mealId))
+        }
+    }
 
     suspend fun syncPendingMealsToHealthConnect(): Int {
         val unsynced = foodDao.getUnsyncedMeals()
@@ -270,7 +276,9 @@ class NutritionRepository(
     }
 
     suspend fun clearAllLocalLogs() {
+        val syncedIds = foodDao.getSyncedMealIds()
         foodDao.clearAllMealLogs()
+        healthConnectManager.deleteNutritionMeals(syncedIds)
     }
 
     suspend fun clearCustomFoods() {

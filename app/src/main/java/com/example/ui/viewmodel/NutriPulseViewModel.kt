@@ -26,10 +26,14 @@ import com.example.data.local.UserNutritionGoals
 import com.example.data.local.UserPreferencesRepository
 import com.example.health.HealthConnectManager
 import com.example.health.HealthConnectSnapshot
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -170,11 +174,37 @@ class NutriPulseViewModel(application: Application) : AndroidViewModel(applicati
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    /** The calendar day the app last treated as "today". */
+    private var lastKnownToday: LocalDate = _selectedDate.value
+
     init {
         viewModelScope.launch {
             repository.ensureSeedDataLoaded()
             refreshHealthConnect()
         }
+        // While the app stays open across midnight, roll "Today" forward. The coroutine timer
+        // pauses while the device sleeps, so the screen also checks again on every resume.
+        viewModelScope.launch {
+            while (isActive) {
+                val now = LocalDateTime.now()
+                val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay()
+                delay(Duration.between(now, nextMidnight).toMillis() + 1_000L)
+                checkForDayRollover()
+            }
+        }
+    }
+
+    /**
+     * If the calendar day has changed and the user was looking at the old "today", move them to
+     * the new day so new meals are not logged against yesterday. A past day the user picked on
+     * purpose is left as is.
+     */
+    fun checkForDayRollover() {
+        val today = LocalDate.now()
+        if (today == lastKnownToday) return
+        val wasViewingToday = _selectedDate.value == lastKnownToday
+        lastKnownToday = today
+        if (wasViewingToday) selectDate(today)
     }
 
     fun selectDate(date: LocalDate) {

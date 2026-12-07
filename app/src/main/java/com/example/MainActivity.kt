@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ai.configureAppCheck
@@ -96,9 +98,16 @@ class MainActivity : ComponentActivity() {
 private fun NutriPulseApp(
     viewModel: NutriPulseViewModel = viewModel()
 ) {
-    var activeTab by remember { mutableStateOf(AppTab.TODAY) }
-    var showLogSheet by remember { mutableStateOf(false) }
-    var logSheetInitialMealType by remember { mutableStateOf(MealType.BREAKFAST) }
+    // Saveable so rotation, resizing or theme changes keep the current tab and open sheet.
+    var activeTab by rememberSaveable { mutableStateOf(AppTab.TODAY) }
+    var showLogSheet by rememberSaveable { mutableStateOf(false) }
+    var logSheetInitialMealType by rememberSaveable { mutableStateOf(MealType.BREAKFAST) }
+
+    // Move "Today" forward when the app returns after midnight.
+    LifecycleResumeEffect(viewModel) {
+        viewModel.checkForDayRollover()
+        onPauseOrDispose { }
+    }
 
     val selectedDate by viewModel.selectedDate.collectAsStateWithLifecycle()
     val dailyMeals by viewModel.dailyMeals.collectAsStateWithLifecycle()

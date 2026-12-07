@@ -19,8 +19,8 @@ import com.example.data.local.MealLogEntity
 import com.example.data.local.MealType
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
-import java.time.ZoneOffset
 
 private const val TAG = "HealthConnectManager"
 
@@ -184,9 +184,9 @@ class HealthConnectManager(private val context: Context) {
                 return false
             }
 
-            val endTime = Instant.ofEpochMilli(meal.loggedAtMillis)
+            val endTime = recordEndTime(meal)
             val startTime = endTime.minusSeconds(60L * 15L)
-            val zoneOffset = ZoneOffset.systemDefault().rules.getOffset(endTime)
+            val zoneOffset = ZoneId.systemDefault().rules.getOffset(endTime)
 
             val hcMealType = when (MealType.fromString(meal.mealType)) {
                 MealType.BREAKFAST -> HcMealType.MEAL_TYPE_BREAKFAST
@@ -207,7 +207,9 @@ class HealthConnectManager(private val context: Context) {
                 totalCarbohydrate = Mass.grams(meal.carbsGrams.coerceAtLeast(0.0)),
                 totalFat = Mass.grams(meal.fatGrams.coerceAtLeast(0.0)),
                 dietaryFiber = Mass.grams(meal.fiberGrams.coerceAtLeast(0.0)),
-                metadata = Metadata.manualEntry()
+                // A stable client id lets us find (and delete) this record later, and makes a
+                // re-sync of the same meal update the existing record instead of duplicating it.
+                metadata = Metadata.manualEntry(clientRecordId = clientRecordIdFor(meal.id))
             )
             client.insertRecords(listOf(record))
             true
@@ -217,7 +219,57 @@ class HealthConnectManager(private val context: Context) {
         }
     }
 
+    /**
+     * Removes the Health Connect copies of the given local meals. Only records written with a
+     * client record id (see [writeNutritionMeal]) can be matched; returns false if Health Connect
+     * is unavailable, write access is missing, or the delete fails.
+     */
+    suspend fun deleteNutritionMeals(mealIds: List<Long>): Boolean {
+        if (mealIds.isEmpty()) return true
+        val client = getClientOrNull() ?: return false
+        return try {
+            val granted = client.permissionController.getGrantedPermissions()
+            if (!granted.contains(HealthPermission.getWritePermission(NutritionRecord::class))) {
+                return false
+            }
+            mealIds.chunked(DELETE_BATCH_SIZE).forEach { batch ->
+                client.deleteRecords(
+                    recordType = NutritionRecord::class,
+                    recordIdsList = emptyList(),
+                    clientRecordIdsList = batch.map(::clientRecordIdFor)
+                )
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed deleting NutritionRecords from Health Connect", e)
+            false
+        }
+    }
+
+    /**
+     * Meals logged for the current day keep their real logging time. Meals back-filled for an
+     * earlier day are placed on that day, at a typical time for their meal slot, so they are
+     * not counted as eaten today.
+     */
+    private fun recordEndTime(meal: MealLogEntity): Instant {
+        val zone = ZoneId.systemDefault()
+        val loggedAt = Instant.ofEpochMilli(meal.loggedAtMillis)
+        val mealDate = LocalDate.ofEpochDay(meal.dateEpochDay)
+        if (loggedAt.atZone(zone).toLocalDate() == mealDate) return loggedAt
+
+        val slotTime = when (MealType.fromString(meal.mealType)) {
+            MealType.BREAKFAST -> LocalTime.of(8, 0)
+            MealType.LUNCH -> LocalTime.of(12, 30)
+            MealType.DINNER -> LocalTime.of(19, 0)
+            MealType.SNACK -> LocalTime.of(15, 30)
+        }
+        return mealDate.atTime(slotTime).atZone(zone).toInstant()
+    }
+
     companion object {
         const val PROVIDER_PACKAGE_NAME = "com.google.android.apps.healthdata"
+        private const val DELETE_BATCH_SIZE = 100
+
+        fun clientRecordIdFor(mealId: Long): String = "nutripulse_meal_$mealId"
     }
 }
