@@ -1,0 +1,6 @@
+{
+  "name": "NutriPulse",
+  "description": "Local-first food intake tracker with animated food visuals, nutritional density charts, Health Connect integration, packaging label scanning, and personalized AI nutrition recommendations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

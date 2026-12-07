@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">NutriPulse</string>
+    <string name="nav_today">Today</string>
+    <string name="nav_reports">Reports</string>
+    <string name="nav_density">Density</string>
+    <string name="nav_ai_coach">AI Coach</string>
+    <string name="nav_health">Health</string>
+    <string name="fab_log_food">Log Food</string>
+    <string name="privacy_local_only_badge">100% On-Device Local Storage</string>
+    <string name="privacy_local_only_desc">All food logs, custom home-cooked recipes, and nutrition history stay strictly in your device\'s local database for maximum privacy.</string>
+    <string name="unknown_food_prompt_title">Food Not in Local Catalog</string>
+    <string name="unknown_food_prompt_body">Provide its calories and per-weight measurement manually or scan a photo of its packaging label to add it permanently to your local database.</string>
+    <string name="action_scan_packaging">Scan Packaging Photo</string>
+    <string name="action_manual_weight_entry">Manual Calorie &amp; Weight</string>
+    <string name="action_pick_from_gallery">Choose Label Photo</string>
+    <string name="action_take_photo">Capture with Camera</string>
+    <string name="health_connect_title">Health Connect Sync</string>
+    <string name="ai_engine_title">Personalized Nutrition Engine</string>
+</resources>
